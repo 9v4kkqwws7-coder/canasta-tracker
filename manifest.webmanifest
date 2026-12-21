@@ -5,9 +5,10 @@
   "scope":"./",
   "display":"standalone",
   "background_color":"#0b0f17",
-  "theme_color":"#111827",
-  "description":"Privater Canasta-Punktetracker für MU und AS",
+  "theme_color":"#103e35",
+  "description":"Privater Canasta-Punktetracker für Familien",
   "icons":[
     {"src":"icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
   ]
 }
+
