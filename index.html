@@ -1,98 +1,30 @@
 <!doctype html>
-<html lang="de">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <meta name="theme-color" content="#111827" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Canasta" />
-  <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="icon.svg" />
-  <link rel="stylesheet" href="styles.css" />
-  <title>Canasta Tracker</title>
-</head>
-<body>
-  <main class="app">
-    <header class="topbar">
-      <div>
-        <h1>Canasta Tracker</h1>
-        <p class="muted">MU vs. AS · Ziel 5.000</p>
-      </div>
-      <button id="newGameBtn" class="secondary">Neues Spiel</button>
-    </header>
-
-    <nav class="tabs" aria-label="Bereiche">
-      <button class="tab active" data-view="game">Spiel</button>
-      <button class="tab" data-view="history">Historie</button>
-      <button class="tab" data-view="stats">Statistik</button>
-      <button class="tab" data-view="settings">Sync & Backup</button>
-    </nav>
-
-    <section id="game" class="view active">
-      <div class="score-grid">
-        <article class="score-card"><span class="team">MU</span><strong id="muTotal">0</strong><small id="muRemaining">Noch 5.000</small></article>
-        <article class="score-card"><span class="team">AS</span><strong id="asTotal">0</strong><small id="asRemaining">Noch 5.000</small></article>
-      </div>
-      <section class="panel">
-        <div class="panel-head"><h2 id="roundHeading">Runde 1</h2><button id="undoBtn" class="text-btn">Letzte Runde löschen</button></div>
-        <div class="input-grid">
-          <label>MU<input id="muInput" inputmode="numeric" type="number" step="5" placeholder="0" /></label>
-          <label>AS<input id="asInput" inputmode="numeric" type="number" step="5" placeholder="0" /></label>
-        </div>
-
-        <div class="red-three-box">
-          <div class="red-three-title">Rote Dreien dieser Runde</div>
-          <div class="input-grid">
-            <label>MU<input id="redMuInput" inputmode="numeric" type="number" min="0" max="4" step="1" value="0" /></label>
-            <label>AS<input id="redAsInput" inputmode="numeric" type="number" min="0" max="4" step="1" value="0" /></label>
-          </div>
-          <p id="redThreePreview" class="muted red-three-preview">Anzahl: MU 0 · AS 0</p>
-          <p class="muted rule-note">Erfasst wird nur die Anzahl der roten Dreien.</p>
-        </div>
-
-        <button id="saveRoundBtn" class="primary">Runde speichern</button>
-        <button id="finishGameBtn" class="secondary wide">Spiel manuell beenden</button>
-      </section>
-      <section class="panel"><h2>Runden</h2><div id="roundsList" class="list empty">Noch keine Runde gespeichert.</div></section>
-    </section>
-
-    <section id="history" class="view"><section class="panel"><h2>Spielhistorie</h2><div id="historyList" class="list empty">Noch keine beendeten Spiele.</div></section></section>
-    <section id="stats" class="view"><div id="statsGrid" class="stats-grid"></div></section>
-    <section id="settings" class="view">
-      <section class="panel">
-        <h2>GitHub-Synchronisierung</h2>
-        <p class="muted">Die App bleibt lokal nutzbar und kann zusätzlich über einen geschützten Worker nach GitHub sichern.</p>
-        <label>Worker-URL<input id="workerUrlInput" type="url" placeholder="https://canasta-tracker-sync.…workers.dev" autocomplete="off" /></label>
-        <label>Sync-Schlüssel<input id="syncKeyInput" type="password" placeholder="persönlicher Schlüssel" autocomplete="off" /></label>
-        <button id="saveSyncBtn" class="primary">Sync-Zugang speichern</button>
-        <button id="syncNowBtn" class="secondary wide">Jetzt synchronisieren</button>
-        <p id="syncStatus" class="muted">GitHub-Sync noch nicht eingerichtet.</p>
-      </section>
-      <section class="panel"><h2>Datensicherung</h2><p class="muted">Zusätzlich kannst du jederzeit ein manuelles JSON-Backup exportieren.</p><button id="exportBtn" class="primary">Backup exportieren</button><label class="file-label secondary wide">Backup importieren<input id="importInput" type="file" accept="application/json,.json" hidden /></label></section>
-      <section class="panel danger-panel"><h2>Daten löschen</h2><button id="resetBtn" class="danger">Alle Daten löschen</button></section>
-    </section>
-  </main>
-
-  <dialog id="editDialog">
-    <form method="dialog" class="dialog-card">
-      <h2>Runde bearbeiten</h2>
-      <input id="editIndex" type="hidden" />
-      <div class="input-grid">
-        <label>MU<input id="editMu" inputmode="numeric" type="number" step="5" /></label>
-        <label>AS<input id="editAs" inputmode="numeric" type="number" step="5" /></label>
-      </div>
-      <div class="red-three-box compact">
-        <div class="red-three-title">Rote Dreien</div>
-        <div class="input-grid">
-          <label>MU<input id="editRedMu" type="number" min="0" max="4" step="1" value="0" /></label>
-          <label>AS<input id="editRedAs" type="number" min="0" max="4" step="1" value="0" /></label>
-        </div>
-      </div>
-      <div class="dialog-actions"><button value="cancel" class="secondary">Abbrechen</button><button id="saveEditBtn" value="default" class="primary">Speichern</button></div>
-    </form>
-  </dialog>
-  <script src="app.js"></script>
-  <script src="patch.js"></script>
-</body>
-</html>
+<html lang="de"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#103e35"><meta name="apple-mobile-web-app-capable" content="yes">
+<title>Canasta · Familienrunde</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon.svg"><link rel="stylesheet" href="styles.css">
+</head><body>
+<header><strong>♣ Canasta</strong><small>FAMILIENRUNDE · 2.0</small></header>
+<nav><button>Spiel</button><button>Abende</button><button>Statistik</button><button>Optionen</button></nav>
+<main>
+<section id="live"></section>
+<section hidden id="history"></section>
+<section hidden><h2>Bilanz</h2>
+<select id="period" aria-label="Zeitraum"><option>Gesamtzeitraum</option><option>Dieses Jahr</option><option>Letztes Jahr</option><option>Dieser Monat</option><option>Eigener Zeitraum</option></select>
+<div hidden id="dates"><label>Von<input type="date" id="from"></label><label>Bis<input type="date" id="until"></label></div>
+<div id="stats"></div></section>
+<section hidden>
+<h2>Sync & Sicherungen</h2>
+<article><h3>GitHub-Abgleich</h3>
+<label>Worker-URL<input id="url" type="url" placeholder="https://…workers.dev"></label>
+<label>Sync-Schlüssel<input type="password" id="secret" autocomplete="off" placeholder="Neuen Schlüssel eingeben"></label>
+<button id="connect">Verbinden</button> <button id="sync">Jetzt abgleichen</button> <button id="disconnect">Trennen</button>
+<p id="status" role="status"></p></article>
+<article><h3>Lokale Daten</h3><button id="download">JSON exportieren</button> <button id="upload">Importieren</button>
+<input hidden id="file" type="file" accept=".json">
+<p>Die letzten zehn Sicherungen bleiben in diesem Browser. Für einen Gerätewechsel bitte exportieren.</p>
+<div id="copies"></div><button id="reset">Spielstand lokal zurücksetzen</button></article>
+</section>
+</main><footer id="notice" role="status"></footer>
+<script src="model.js"></script><script src="sync.js"></script><script src="app.js"></script></body></html>

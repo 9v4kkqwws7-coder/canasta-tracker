@@ -1,405 +1,227 @@
-const TARGET = 5000;
-const KEY = 'canastaTrackerDataV2';
-const SYNC_KEY = 'canastaTrackerSyncV1';
-
-let state = load();
-let syncConfig = loadSyncConfig();
-let syncTimer = null;
-
-function fresh() {
-  return {
-    current: { startedAt: new Date().toISOString(), rounds: [] },
-    games: [],
-    updatedAt: new Date().toISOString()
-  };
+const $=s=>document.querySelector(s)
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const fmt=n=>n.toLocaleString('de-DE',{maximumFractionDigits:1})
+const date=d=>new Date(d).toLocaleString('de-DE',{dateStyle:'medium',timeStyle:'short'})
+const KEY='canastaTrackerDataV2', BACK=KEY+'-copies'
+let raw=localStorage.getItem(KEY)
+let state
+try{
+  state=normalize(raw?JSON.parse(raw):{games:[],current:fresh()})
+}catch(error){
+  $('main').innerHTML='<article>Der lokale Spielstand lässt sich nicht lesen. Die Originaldaten bleiben erhalten. <button id="recover">Originaldatei sichern</button></article>'
+  $('#recover').onclick=()=>download(new Blob([raw]),'Canasta-Original.json')
+  throw error
 }
-
-function normalizeRound(r) {
-  return {
-    ...r,
-    mu: Number(r?.mu || 0),
-    as: Number(r?.as || 0),
-    redMu: clampRedThree(r?.redMu),
-    redAs: clampRedThree(r?.redAs)
-  };
-}
-
-function normalizeState(saved) {
-  if (!saved || typeof saved !== 'object') return fresh();
-  const current = saved.current && typeof saved.current === 'object' ? saved.current : {};
-  return {
-    ...saved,
-    current: {
-      ...current,
-      startedAt: current.startedAt || new Date().toISOString(),
-      rounds: Array.isArray(current.rounds) ? current.rounds.map(normalizeRound) : []
-    },
-    games: Array.isArray(saved.games) ? saved.games.map(g => ({
-      ...g,
-      rounds: Array.isArray(g.rounds) ? g.rounds.map(normalizeRound) : []
-    })) : [],
-    updatedAt: saved.updatedAt || new Date(0).toISOString()
-  };
-}
-
-function clampRedThree(value) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return 0;
-  return Math.max(0, Math.min(4, Math.trunc(n)));
-}
-
-function load() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(KEY));
-    return saved ? normalizeState(saved) : fresh();
-  } catch {
-    return fresh();
-  }
-}
-
-function loadSyncConfig() {
-  try {
-    return JSON.parse(localStorage.getItem(SYNC_KEY)) || { workerUrl: '', key: '' };
-  } catch {
-    return { workerUrl: '', key: '' };
-  }
-}
-
-function persist({ remote = true } = {}) {
-  state.updatedAt = new Date().toISOString();
-  localStorage.setItem(KEY, JSON.stringify(state));
-  render();
-  if (remote && syncReady()) schedulePush();
-}
-
-const $ = s => document.querySelector(s);
-const $$ = s => [...document.querySelectorAll(s)];
-
-function totals(rounds = state.current.rounds) {
-  return rounds.reduce((a, r) => ({ mu: a.mu + Number(r.mu), as: a.as + Number(r.as) }), { mu: 0, as: 0 });
-}
-
-function redThreeBonus(count) {
-  const n = clampRedThree(count);
-  return n === 4 ? 800 : n * 100;
-}
-
-function redThreeStats(rounds = []) {
-  return rounds.reduce((a, r) => {
-    const mu = clampRedThree(r.redMu);
-    const as = clampRedThree(r.redAs);
-    a.muCount += mu;
-    a.asCount += as;
-    a.muBonus += redThreeBonus(mu);
-    a.asBonus += redThreeBonus(as);
-    if (mu === 4) a.muFour++;
-    if (as === 4) a.asFour++;
-    return a;
-  }, { muCount: 0, asCount: 0, muBonus: 0, asBonus: 0, muFour: 0, asFour: 0 });
-}
-
-function fmt(n) { return new Intl.NumberFormat('de-DE').format(n); }
-function dateFmt(s) { return new Intl.DateTimeFormat('de-DE', { dateStyle: 'medium' }).format(new Date(s)); }
-
-function render() {
-  const t = totals();
-  $('#muTotal').textContent = fmt(t.mu);
-  $('#asTotal').textContent = fmt(t.as);
-  $('#muRemaining').textContent = t.mu >= TARGET ? 'Ziel erreicht' : `Noch ${fmt(TARGET - t.mu)}`;
-  $('#asRemaining').textContent = t.as >= TARGET ? 'Ziel erreicht' : `Noch ${fmt(TARGET - t.as)}`;
-  $('#roundHeading').textContent = `Runde ${state.current.rounds.length + 1}`;
-  updateRedThreePreview();
-
-  const rl = $('#roundsList');
-  rl.innerHTML = '';
-  if (!state.current.rounds.length) {
-    rl.textContent = 'Noch keine Runde gespeichert.';
-    rl.className = 'list empty';
-  } else {
-    rl.className = 'list';
-    let c = { mu: 0, as: 0 };
-    state.current.rounds.forEach((r, i) => {
-      c.mu += +r.mu; c.as += +r.as;
-      const redMu = clampRedThree(r.redMu);
-      const redAs = clampRedThree(r.redAs);
-      const redLine = redMu || redAs
-        ? `<div class="red-three-meta">Rote Dreien: MU ${redMu} (${fmt(redThreeBonus(redMu))}) · AS ${redAs} (${fmt(redThreeBonus(redAs))})</div>`
-        : '';
-      const d = document.createElement('div');
-      d.className = 'row';
-      d.innerHTML = `<div><strong>Runde ${i + 1}: MU ${fmt(r.mu)} · AS ${fmt(r.as)}</strong><div class="round-meta">Gesamt: ${fmt(c.mu)} : ${fmt(c.as)}</div>${redLine}</div><button data-edit="${i}">Ändern</button><button data-del="${i}">Löschen</button>`;
-      rl.appendChild(d);
-    });
-  }
-
-  const hl = $('#historyList');
-  hl.innerHTML = '';
-  if (!state.games.length) {
-    hl.textContent = 'Noch keine beendeten Spiele.';
-    hl.className = 'list empty';
-  } else {
-    hl.className = 'list';
-    [...state.games].reverse().forEach((g, rev) => {
-      const i = state.games.length - 1 - rev;
-      const t = totals(g.rounds);
-      const reds = redThreeStats(g.rounds);
-      const winner = t.mu === t.as ? 'Unentschieden' : t.mu > t.as ? 'MU' : 'AS';
-      const d = document.createElement('div');
-      d.className = 'row';
-      d.innerHTML = `<div><strong>${dateFmt(g.finishedAt)} · ${winner}</strong><div class="history-meta">MU ${fmt(t.mu)} : ${fmt(t.as)} AS · ${g.rounds.length} Runden</div><div class="red-three-meta">Rote Dreien: MU ${reds.muCount} · AS ${reds.asCount}</div></div><button data-load="${i}">Ansehen</button><button data-game-del="${i}">Löschen</button>`;
-      hl.appendChild(d);
-    });
-  }
-
-  renderStats();
-  renderSyncSettings();
-}
-
-function renderStats() {
-  const games = state.games;
-  let muWins = 0, asWins = 0, totalRounds = 0, bestMu = null, bestAs = null;
-  const allRounds = [];
-  games.forEach(g => {
-    const t = totals(g.rounds);
-    if (t.mu > t.as) muWins++; else if (t.as > t.mu) asWins++;
-    totalRounds += g.rounds.length;
-    g.rounds.forEach(r => {
-      allRounds.push(r);
-      bestMu = bestMu === null ? +r.mu : Math.max(bestMu, +r.mu);
-      bestAs = bestAs === null ? +r.as : Math.max(bestAs, +r.as);
-    });
-  });
-  allRounds.push(...state.current.rounds);
-  const reds = redThreeStats(allRounds);
-  const vals = [
-    ['Spiele', games.length], ['Siege MU', muWins], ['Siege AS', asWins],
-    ['MU Siegquote', games.length ? `${Math.round(muWins / games.length * 100)} %` : '–'],
-    ['Ø Runden', games.length ? (totalRounds / games.length).toFixed(1) : '–'],
-    ['Beste MU-Runde', bestMu ?? '–'], ['Beste AS-Runde', bestAs ?? '–'],
-    ['Rote Dreien MU', reds.muCount], ['Rote Dreien AS', reds.asCount],
-    ['Dreier-Wert MU', `${fmt(reds.muBonus)} P`], ['Dreier-Wert AS', `${fmt(reds.asBonus)} P`],
-    ['4er-Sätze MU', reds.muFour], ['4er-Sätze AS', reds.asFour],
-    ['Gespeicherte Runden', allRounds.length]
-  ];
-  $('#statsGrid').innerHTML = vals.map(([k, v]) => `<article class="stat"><strong>${v}</strong><span>${k}</span></article>`).join('');
-}
-
-function readRedThreeInputs(muSelector = '#redMuInput', asSelector = '#redAsInput') {
-  const redMu = clampRedThree($(muSelector)?.value || 0);
-  const redAs = clampRedThree($(asSelector)?.value || 0);
-  if (redMu + redAs > 4) return null;
-  return { redMu, redAs };
-}
-
-function updateRedThreePreview() {
-  const muInput = $('#redMuInput');
-  const asInput = $('#redAsInput');
-  const preview = $('#redThreePreview');
-  if (!muInput || !asInput || !preview) return;
-  const values = readRedThreeInputs();
-  if (!values) {
-    preview.textContent = 'Es gibt pro Runde insgesamt nur vier rote Dreien.';
-    preview.classList.add('warning');
-    return;
-  }
-  preview.classList.remove('warning');
-  preview.textContent = `Auswertung: MU ${fmt(redThreeBonus(values.redMu))} P · AS ${fmt(redThreeBonus(values.redAs))} P (nicht automatisch addiert)`;
-}
-
-function saveRound() {
-  const mu = $('#muInput').value, as = $('#asInput').value;
-  if (mu === '' || as === '') return alert('Bitte Punkte für MU und AS eingeben.');
-  const reds = readRedThreeInputs();
-  if (!reds) return alert('Pro Runde gibt es insgesamt höchstens vier rote Dreien. Bitte Eingabe prüfen.');
-  state.current.rounds.push({ mu: +mu, as: +as, ...reds });
-  $('#muInput').value = ''; $('#asInput').value = '';
-  $('#redMuInput').value = '0'; $('#redAsInput').value = '0';
-  const t = totals();
-  persist();
-  if (t.mu >= TARGET || t.as >= TARGET) {
-    setTimeout(() => { if (confirm(`Ziel erreicht (${fmt(t.mu)} : ${fmt(t.as)}). Spiel beenden?`)) finishGame(); }, 50);
-  }
-}
-
-function finishGame() {
-  if (!state.current.rounds.length) return alert('Noch keine Runde gespeichert.');
-  state.games.push({ startedAt: state.current.startedAt, finishedAt: new Date().toISOString(), rounds: structuredClone(state.current.rounds) });
-  state.current = { startedAt: new Date().toISOString(), rounds: [] };
-  persist();
-}
-
-$('#saveRoundBtn').onclick = saveRound;
-$('#finishGameBtn').onclick = finishGame;
-$('#newGameBtn').onclick = () => {
-  if (state.current.rounds.length && !confirm('Aktuelles Spiel verwerfen und neu beginnen?')) return;
-  state.current = { startedAt: new Date().toISOString(), rounds: [] };
-  persist();
-};
-$('#undoBtn').onclick = () => {
-  if (state.current.rounds.length && confirm('Letzte Runde löschen?')) { state.current.rounds.pop(); persist(); }
-};
-
-$('#redMuInput').oninput = updateRedThreePreview;
-$('#redAsInput').oninput = updateRedThreePreview;
-
-$$('.tab').forEach(b => b.onclick = () => {
-  $$('.tab').forEach(x => x.classList.remove('active'));
-  $$('.view').forEach(x => x.classList.remove('active'));
-  b.classList.add('active');
-  $('#' + b.dataset.view).classList.add('active');
-});
-
-document.addEventListener('click', e => {
-  const ed = e.target.dataset.edit;
-  if (ed !== undefined) {
-    const r = state.current.rounds[+ed];
-    $('#editIndex').value = ed;
-    $('#editMu').value = r.mu;
-    $('#editAs').value = r.as;
-    $('#editRedMu').value = clampRedThree(r.redMu);
-    $('#editRedAs').value = clampRedThree(r.redAs);
-    $('#editDialog').showModal();
-  }
-  const del = e.target.dataset.del;
-  if (del !== undefined && confirm('Diese Runde löschen?')) { state.current.rounds.splice(+del, 1); persist(); }
-  const gd = e.target.dataset.gameDel;
-  if (gd !== undefined && confirm('Dieses gespeicherte Spiel löschen?')) { state.games.splice(+gd, 1); persist(); }
-  const ld = e.target.dataset.load;
-  if (ld !== undefined) {
-    const g = state.games[+ld], t = totals(g.rounds), reds = redThreeStats(g.rounds);
-    alert(`${dateFmt(g.finishedAt)}\nMU ${fmt(t.mu)} : ${fmt(t.as)} AS\n${g.rounds.length} Runden\n\nRote Dreien\nMU: ${reds.muCount} · Auswertungswert ${fmt(reds.muBonus)} P\nAS: ${reds.asCount} · Auswertungswert ${fmt(reds.asBonus)} P`);
-  }
-});
-
-$('#saveEditBtn').onclick = e => {
-  e.preventDefault();
-  const i = +$('#editIndex').value;
-  const reds = readRedThreeInputs('#editRedMu', '#editRedAs');
-  if (!reds) return alert('Pro Runde gibt es insgesamt höchstens vier rote Dreien. Bitte Eingabe prüfen.');
-  state.current.rounds[i] = { mu: +$('#editMu').value, as: +$('#editAs').value, ...reds };
-  $('#editDialog').close();
-  persist();
-};
-
-$('#exportBtn').onclick = () => {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `canasta-backup-${new Date().toISOString().slice(0, 10)}.json`;
-  a.click();
-  URL.revokeObjectURL(a.href);
-};
-
-$('#importInput').onchange = async e => {
-  const f = e.target.files[0];
-  if (!f) return;
-  try {
-    const d = JSON.parse(await f.text());
-    if (!d.current || !Array.isArray(d.games)) throw new Error();
-    if (confirm('Vorhandene Daten durch dieses Backup ersetzen?')) { state = normalizeState(d); persist(); }
-  } catch { alert('Ungültige Backup-Datei.'); }
-  e.target.value = '';
-};
-
-$('#resetBtn').onclick = () => {
-  if (confirm('Wirklich alle Canasta-Daten auf diesem Gerät löschen?')) { state = fresh(); persist(); }
-};
-
-function syncReady() {
-  return !!(syncConfig.workerUrl && syncConfig.key);
-}
-
-function cleanWorkerUrl(url) {
-  return (url || '').trim().replace(/\/+$/, '');
-}
-
-function renderSyncSettings() {
-  const urlInput = $('#workerUrlInput');
-  const keyInput = $('#syncKeyInput');
-  if (!urlInput || !keyInput) return;
-  if (document.activeElement !== urlInput) urlInput.value = syncConfig.workerUrl || '';
-  if (document.activeElement !== keyInput) keyInput.value = syncConfig.key || '';
-  if (!syncReady()) setSyncStatus('GitHub-Sync noch nicht eingerichtet.');
-}
-
-function setSyncStatus(text, isError = false) {
-  const el = $('#syncStatus');
-  if (!el) return;
-  el.textContent = text;
-  el.style.color = isError ? '#fca5a5' : '';
-}
-
-async function syncFetch(path, options = {}) {
-  if (!syncReady()) throw new Error('Sync nicht eingerichtet');
-  const res = await fetch(`${cleanWorkerUrl(syncConfig.workerUrl)}${path}`, {
-    ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Canasta-Key': syncConfig.key,
-      ...(options.headers || {})
+let edit=-1
+const copies=()=>JSON.parse(localStorage.getItem(BACK)||'[]')
+function store(next,reason,remote=false){
+  try{
+    if(localStorage.getItem(KEY)!==raw) throw Error('In anderem Tab geändert. Bitte neu laden.')
+    const checked=normalize(next)
+    if(!remote) checked.updatedAt=now()
+    const value=JSON.stringify(checked)
+    if(reason){
+      const backup={time:now(),reason,state:reason==='Spielende'?checked:state}
+      localStorage.setItem(BACK,JSON.stringify([backup,...copies()].slice(0,10)))
     }
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json();
+    localStorage.setItem(KEY,value)
+    raw=value
+    state=checked
+  }catch(e){alert('Speichern abgebrochen. '+e.message);return false}
+  edit=-1
+  render()
+  if(!remote) schedule()
+  return true
 }
-
-function schedulePush() {
-  clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => pushRemote(false), 500);
+function change(fn,reason){
+  const next=structuredClone(state)
+  fn(next)
+  return store(next,reason)
 }
-
-async function pushRemote(showStatus = true) {
-  if (!syncReady()) return;
-  try {
-    if (showStatus) setSyncStatus('Synchronisiere mit GitHub …');
-    await syncFetch('/state', { method: 'PUT', body: JSON.stringify(state) });
-    setSyncStatus(`Mit GitHub synchronisiert · ${new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}`);
-  } catch (err) {
-    setSyncStatus(`Sync fehlgeschlagen: ${err.message}. Lokale Daten bleiben erhalten.`, true);
+function graph(g){
+  const {path}=analyze(g)
+  if(path.length<2)return ''
+  const low=Math.min(...path.flat()), high=Math.max(1,...path.flat())
+  const y=p=>106-94*(p-low)/(high-low)
+  return `<div class="row"><b class="a">● ${esc(g.teams[0])}</b><b class="b">◆ ${esc(g.teams[1])}</b></div>
+  <svg viewBox="0 0 340 126" role="img" aria-label="Punktestand je Runde">
+  ${[low,high,...(low<0?[0]:[])].map(p=>`<text x="0" y="${y(p)+3}" fill="#50665d" font-size="10">${fmt(p)}</text><path d="M56 ${y(p)}H335" stroke="#dee6dc"/>`).join('')}
+  ${sides.map(i=>`<polyline class="${i?'b':'a'}" points="${path.map((r,j)=>(56+276*j/(path.length-1))+','+y(r[i])).join(' ')}" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="${i?'6 3':'none'}"/>`).join('')}
+  <text x="55" y="123" font-size="10">Start</text><text x="335" y="123" text-anchor="end" font-size="10">Runde ${g.rounds.length}</text></svg>`
+}
+function rounds(g,live=false){
+  const a=analyze(g)
+  if(!g.rounds.length)return ''
+  return `<article>${graph(g)}<table><thead><tr><th>Rd.</th><th>Punkte</th><th>Stand</th><th>♥ 3</th></tr></thead><tbody>
+  ${g.rounds.map((r,i)=>`<tr><td>${live?'<button data-edit="'+i+'">'+(i+1)+' ✎</button>':i+1}</td><td>${fmt(r.mu)} / ${fmt(r.as)}</td><td>${a.path[i+1].map(fmt).join(' / ')}</td><td>${r.redMu||0}/${r.redAs||0}</td></tr>`).join('')}
+  </tbody></table><p>Rote Dreien gesamt · ${a.red.join(' / ')}<br>Größter Rückstand · ${a.deficit.map(fmt).join(' / ')}<br>Führungswechsel · ${a.changes}</p>
+  ${live?'<button data-del="'+(g.rounds.length-1)+'">Letzte Runde löschen</button>':''}</article>`
+}
+function liveView(){
+  const g=state.current,a=analyze(g),r=g.rounds[edit]
+  const people=[...new Set(state.games.flatMap(g=>g.teams.flatMap(names)))]
+  $('#live').innerHTML=`<div class="board grid">${sides.map(i=>`<div>${esc(g.teams[i])}<b>${fmt(a.score[i])}</b><small>${a.score[i]>=5000?'ZIEL ERREICHT':'NOCH '+fmt(5000-a.score[i])}</small></div>`).join('')}</div>
+  ${!g.rounds.length?`<details><summary>Teams ändern</summary><p>Namen mit + trennen, z. B. Anna + Tom.</p><datalist id="people">${people.map(n=>'<option>'+esc(n)+'</option>').join('')}</datalist>
+  <form id="teams">${g.teams.map((t,i)=>`<label>Team ${i+1}<input required maxlength="60" list="people" value="${esc(t)}"></label>`).join('')}<button>Teams übernehmen</button></form></details>`:''}
+  <article><h3>Runde ${r?edit+1+' bearbeiten':g.rounds.length+1}</h3>
+  <form id="round"><div class="grid">${sides.map(i=>`<div><label>${esc(g.teams[i])}<span class="row"><input class="points" inputmode="numeric" placeholder="0" required value="${r?(i?r.as:r.mu):''}"><button type="button" data-sign="${i}" aria-label="Vorzeichen wechseln">±</button></span></label>
+  <label>Rote Dreien<select>${[0,1,2,3,4].map(n=>'<option '+(n===(i?r?.redAs:r?.redMu)?'selected':'')+'>'+n+'</option>').join('')}</select></label></div>`).join('')}</div>
+  <button class="primary">${r?'Änderung':'Runde'} speichern</button></form>
+  ${r?`<button data-edit="-1">Abbrechen</button> <button data-del="${edit}">Runde löschen</button>`:''}</article>
+  ${g.rounds.length?'<div class="row"><button id="restart">Spiel verwerfen</button><button id="finish">Spiel beenden</button></div>':''}${rounds(g,true)}`
+  if($('#teams')) $('#teams').onsubmit=e=>{
+    e.preventDefault()
+    const teams=[...e.target.querySelectorAll('input')].map(el=>names(el.value).join(' + '))
+    change(s=>s.current.teams=teams)
+  }
+  $('#round').onsubmit=e=>{
+    e.preventDefault()
+    const [mu,as]=[...document.querySelectorAll('.points')].map(el=>/^-?\d+$/.test(el.value.trim())?Number(el.value):NaN)
+    const [redMu,redAs]=[...e.target.querySelectorAll('select')].map(el=>Number(el.value))
+    if(change(s=>{
+      if(!s.current.rounds.length)s.current.startedAt=now()
+      s.current.rounds[edit<0?g.rounds.length:edit]={mu,as,redMu,redAs}
+    },r?'Korrektur':null)&&Math.max(...analyze(state.current).score)>=5000) finish()
   }
 }
-
-async function syncNow() {
-  if (!syncReady()) return alert('Bitte zuerst Worker-URL und Sync-Schlüssel eintragen.');
-  setSyncStatus('Prüfe GitHub-Datenstand …');
-  try {
-    const remote = await syncFetch('/state', { method: 'GET' });
-    if (!remote.state) {
-      await pushRemote(true);
-      return;
+function finish(){
+  if(!confirm('Spiel mit '+analyze(state.current).score.map(fmt).join(' zu ')+' abschließen?'))return
+  change(s=>{
+    s.games.push({...s.current,id:crypto.randomUUID(),finishedAt:now()})
+    s.current=fresh(s.current.teams)
+  },'Spielende')
+}
+const ordered=()=>[...state.games].sort((a,b)=>Date.parse(a.finishedAt)-Date.parse(b.finishedAt))
+function evenings(games){
+  const groups=new Map()
+  for(const g of games){
+    const key=day(g.finishedAt)
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(g)
+  }
+  return [...groups.values()]
+}
+function leaders(games){
+  const rows=ranking(games)
+  return rows.filter(r=>r.w===rows[0].w)
+}
+function historyView(){
+  $('#history').innerHTML='<h2>Spielabende</h2>'+(evenings(ordered()).reverse().map(gs=>{
+    const top=leaders(gs)
+    return `<article><h3>${date(gs[0].finishedAt).split(',')[0]}</h3>
+    ${top.length===1?'Tagessieg · '+esc(top[0].name):'Gleichstand'}<p>${ranking(gs).map(v=>esc(v.name)+' · '+v.w+(v.w===1?' Sieg · ':' Siege · ')+fmt(v.sum)+' Punkte').join('<br>')}</p>
+    ${gs.map((g,j)=>{
+      const a=analyze(g),i=state.games.indexOf(g)
+      return `<details><summary>Spiel ${j+1} · ${g.teams.map(esc).join(' / ')}<br>${a.score.map(fmt).join(' : ')} · ${a.winner<0?'Remis':esc(g.teams[a.winner])+' gewinnt'}</summary>
+      <p>${date(g.finishedAt)} · Abstand ${fmt(a.margin)}</p>${rounds(g)}
+      <button data-share="${i}">Bild teilen</button> <button data-remove="${i}">Spiel löschen</button></details>`
+    }).join('')}</article>`
+  }).join('')||'Noch keine abgeschlossenen Spiele.')
+}
+function statsView(){
+  const p=$('#period').selectedIndex,today=day(now()),year=Number(today.slice(0,4))
+  $('#dates').hidden=p!==4
+  const games=ordered().filter(g=>{
+    const d=day(g.finishedAt)
+    return [true,d.startsWith(String(year)),d.startsWith(String(year-1)),d.startsWith(today.slice(0,7)),d>=($('#from').value||'')&&d<=($('#until').value||'9999')][p]
+  })
+  if(!games.length){$('#stats').textContent='Keine abgeschlossenen Spiele im Zeitraum.';return}
+  const nights=evenings(games), wins=nights.map(leaders).filter(a=>a.length===1).map(a=>a[0].name)
+  const lengths=games.map(g=>g.rounds.length), margins=games.map(g=>analyze(g).margin).filter(Boolean)
+  const avg=arr=>arr.length?fmt(arr.reduce((a,b)=>a+b,0)/arr.length):'–'
+  $('#stats').innerHTML=`<article><h3>${games.length} Spiele · ${nights.length} Spielabende</h3>
+  ${lengths.reduce((a,b)=>a+b,0)} Runden · Ø ${avg(lengths)} Runden · Ø Siegabstand ${avg(margins)}
+  <p>Kürzestes / längstes Spiel · ${Math.min(...lengths)} / ${Math.max(...lengths)} Runden<br>
+  Knappster / höchster Sieg · ${margins.length?fmt(Math.min(...margins))+' / '+fmt(Math.max(...margins)):'–'}</p></article>
+  <h2>Teams & Rekorde</h2>
+  ${ranking(games).map(v=>`<article><h3>${esc(v.name)} · ${fmt(100*v.w/v.n)} %</h3>
+  ${v.w} Siege aus ${v.n} Spielen · ${wins.filter(n=>n===v.name).length} Tagessiege
+  <p>Ø Endstand · ${fmt(v.sum/v.n)}<br>Beste / schwächste Runde · ${fmt(v.best)} / ${fmt(v.worst)}<br>
+  Siegesserie aktuell / längste · ${v.run} / ${v.longest}<br>Größtes Comeback · ${fmt(v.comeback)} Punkte<br>Rote Dreien · ${v.red} · Ø ${fmt(v.red/v.rounds)} je Runde<br>Vierersätze · ${v.fours}</p></article>`).join('')}
+  <article><h3>Persönliche Bilanz</h3><table><tr><th>Name</th><th>Spiele</th><th>Siege</th><th>Quote</th></tr>
+  ${ranking(games,true).map(v=>`<tr><td>${esc(v.name)}</td><td>${v.n}</td><td>${v.w}</td><td>${fmt(100*v.w/v.n)} %</td></tr>`).join('')}</table></article>`
+}
+function download(blob,name){
+  const a=document.createElement('a')
+  a.href=URL.createObjectURL(blob)
+  a.download=name
+  a.click()
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+function share(g){
+  const canvas=document.createElement('canvas')
+  canvas.width=1080;canvas.height=720
+  const ctx=canvas.getContext('2d')
+  ctx.fillStyle='#103e35';ctx.fillRect(0,0,1080,720)
+  ctx.textAlign='center'
+  function line(s,y,size,color='#fff'){
+    ctx.fillStyle=color;ctx.font='bold '+size+'px system-ui';ctx.fillText(s,540,y,980)
+  }
+  const a=analyze(g)
+  line('♣  CANASTA   /   '+date(g.finishedAt),110,36,'#a9dbc8')
+  line(g.teams.join('   /   '),245,54)
+  line(a.score.map(fmt).join(' : '),400,126)
+  line(a.winner<0?'Gleichstand':'Sieg für '+g.teams[a.winner],535,54,'#ffcb8c')
+  line(g.rounds.length+' Runden   ·   Rote Dreien '+a.red.join(' / '),635,36)
+  canvas.toBlob(async blob=>{
+    const f=new File([blob],'Canasta.png',{type:'image/png'})
+    try{if(navigator.canShare?.({files:[f]}))return await navigator.share({files:[f]})}
+    catch(e){if(e.name==='AbortError')return}
+    download(blob,f.name)
+  })
+}
+function restore(input){
+  try{
+    const next=normalize(input)
+    if(confirm(next.games.length+' Spiele und '+next.current.rounds.length+' laufende Runden übernehmen? Der bisherige Stand wird gesichert und Sync getrennt.')){
+      disconnect()
+      store(next,'Vor Wiederherstellung')
     }
-
-    const remoteState = normalizeState(remote.state);
-    const localTime = Date.parse(state.updatedAt || 0) || 0;
-    const remoteTime = Date.parse(remoteState.updatedAt || 0) || 0;
-
-    if (remoteTime > localTime) {
-      state = remoteState;
-      localStorage.setItem(KEY, JSON.stringify(state));
-      render();
-      setSyncStatus('Neueren Datenstand aus GitHub geladen.');
-    } else if (localTime > remoteTime) {
-      await pushRemote(true);
-    } else {
-      setSyncStatus('Lokaler und GitHub-Datenstand sind identisch.');
-    }
-  } catch (err) {
-    setSyncStatus(`Sync fehlgeschlagen: ${err.message}`, true);
+  }catch(e){alert(e.message)}
+}
+$('#download').onclick=()=>download(new Blob([JSON.stringify(state)],{type:'application/json'}),'Canasta-'+day(now())+'.json')
+$('#upload').onclick=()=>$('#file').click()
+$('#file').onchange=async e=>{
+  const file=e.target.files[0]
+  e.target.value=''
+  if(!file)return
+  try{restore(JSON.parse(await file.text()))}catch{alert('Ungültige JSON-Datei.')}
+}
+$('#reset').onclick=()=>{
+  if(confirm('Sync trennen und Spielstand nur hier zurücksetzen? Lokale Sicherungen bleiben erhalten.')){
+    disconnect()
+    store({games:[],current:fresh()},'Vor Zurücksetzen')
   }
 }
-
-$('#saveSyncBtn').onclick = () => {
-  const workerUrl = cleanWorkerUrl($('#workerUrlInput').value);
-  const key = $('#syncKeyInput').value.trim();
-  if (!workerUrl || !key) return alert('Bitte Worker-URL und Sync-Schlüssel eingeben.');
-  syncConfig = { workerUrl, key };
-  localStorage.setItem(SYNC_KEY, JSON.stringify(syncConfig));
-  setSyncStatus('Sync-Zugang gespeichert.');
-  syncNow();
-};
-
-$('#syncNowBtn').onclick = syncNow;
-
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js');
-render();
-if (syncReady()) setTimeout(syncNow, 250);
+document.addEventListener('click',e=>{
+  const d=e.target.dataset
+  if('sign' in d){
+    const el=document.querySelectorAll('.points')[d.sign]
+    el.value=el.value.startsWith('-')?el.value.slice(1):'-'+el.value
+    el.focus()
+  }
+  if('edit' in d){edit=+d.edit;liveView();$('.points').focus()}
+  if('del' in d&&confirm('Runde löschen?')) change(s=>s.current.rounds.splice(+d.del,1),'Vor Löschen')
+  if('remove' in d&&confirm('Spiel löschen?')) change(s=>s.games.splice(+d.remove,1),'Vor Löschen')
+  if('share' in d)share(state.games[d.share])
+  if('restore' in d)restore(copies()[d.restore].state)
+  if(e.target.id==='finish')finish()
+  if(e.target.id==='restart'&&confirm('Laufendes Spiel verwerfen?'))change(s=>s.current=fresh(s.current.teams),'Vor Neustart')
+})
+function render(){
+  liveView()
+  historyView()
+  statsView()
+  $('#copies').innerHTML=copies().map((c,i)=>`<p>${date(c.time)} · ${esc(c.reason)} · ${c.state.games.length} Spiele <button data-restore="${i}">Übernehmen</button></p>`).join('')
+}
+document.querySelectorAll('nav button').forEach((btn,i)=>btn.onclick=()=>{
+  document.querySelectorAll('section').forEach((s,j)=>s.hidden=i!==j)
+  $('nav .active')?.classList.remove('active')
+  btn.classList.add('active')
+  window.scrollTo(0,0)
+})
+for(const id of ['period','from','until']) $('#'+id).onchange=statsView
+$('nav button').classList.add('active')
+render()
+initSync()
+if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js')
